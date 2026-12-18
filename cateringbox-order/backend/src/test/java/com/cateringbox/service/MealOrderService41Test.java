@@ -11,6 +11,7 @@ import com.cateringbox.model.MenuItem;
 import com.cateringbox.model.OrderStatus;
 import com.cateringbox.repository.MealOrderRepository;
 import com.cateringbox.repository.MenuItemRepository;
+import com.cateringbox.repository.QuantityChangeLogRepository;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -30,11 +31,16 @@ class MealOrderService41Test {
   @Mock
   private MenuItemRepository menuItemRepository;
 
+  @Mock
+  private QuantityChangeLogRepository quantityChangeLogRepository;
+
   private MealOrderService service;
 
   @BeforeEach
   void setUp() {
-    service = new MealOrderService(mealOrderRepository, menuItemRepository, "2026-12-16");
+    service =
+        new MealOrderService(
+            mealOrderRepository, menuItemRepository, quantityChangeLogRepository, "2026-12-16");
   }
 
   private MenuItem menuItem(Long id, int unitPrice, int dailyLimit) {

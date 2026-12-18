@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { confirmOrder, createOrder, fetchHealth, fetchMenuItems, fetchOrders } from "./api/ordersApi";
+import {
+  changeOrderQuantity,
+  confirmOrder,
+  createOrder,
+  fetchHealth,
+  fetchMenuItems,
+  fetchOrderDetail,
+  fetchOrders,
+} from "./api/ordersApi";
 
 const INITIAL_FORM = {
   menuItemId: "1",
@@ -24,6 +32,8 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", date: "" });
   const [banner, setBanner] = useState(null);
+  const [qtyEdit, setQtyEdit] = useState({ orderId: null, newQuantity: "" });
+  const [historyPanel, setHistoryPanel] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -64,6 +74,32 @@ export default function App() {
     try {
       await confirmOrder(orderId);
       setBanner({ type: "ok", text: `Đã xác nhận đơn #${orderId}` });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleViewHistory(orderId) {
+    try {
+      const detail = await fetchOrderDetail(orderId);
+      setHistoryPanel(detail);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleChangeQuantity(event) {
+    event.preventDefault();
+    if (!qtyEdit.orderId) return;
+    try {
+      const result = await changeOrderQuantity(qtyEdit.orderId, Number(qtyEdit.newQuantity));
+      setBanner({
+        type: "ok",
+        text: `Đã tăng suất đơn #${qtyEdit.orderId} (phí lần này: ${money(result.fee)})`,
+      });
+      setHistoryPanel({ order: result.order, history: result.history });
+      setQtyEdit({ orderId: null, newQuantity: "" });
       await refreshList();
     } catch (err) {
       setBanner({ type: "err", text: err.message });
@@ -151,12 +187,81 @@ export default function App() {
                   {order.status === "PENDING" && (
                     <button type="button" onClick={() => handleConfirm(order.id)}>Xác nhận</button>
                   )}
+                  {(order.status === "PENDING" || order.status === "CONFIRMED") && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => setQtyEdit({ orderId: order.id, newQuantity: String(order.quantity + 1) })}
+                    >
+                      Tăng suất
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => handleViewHistory(order.id)}
+                  >
+                    Lịch sử
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {qtyEdit.orderId && (
+        <div className="card">
+          <h3>Tăng suất đơn #{qtyEdit.orderId}</h3>
+          <form className="filter-row" onSubmit={handleChangeQuantity}>
+            <input
+              type="number"
+              aria-label="Số suất mới"
+              value={qtyEdit.newQuantity}
+              onChange={(e) => setQtyEdit({ ...qtyEdit, newQuantity: e.target.value })}
+            />
+            <button type="submit">Lưu tăng suất</button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setQtyEdit({ orderId: null, newQuantity: "" })}
+            >
+              Đóng
+            </button>
+          </form>
+        </div>
+      )}
+
+      {historyPanel && (
+        <div className="card">
+          <div className="filter-row">
+            <strong>Lịch sử tăng suất đơn #{historyPanel.order.id} ({historyPanel.order.companyName})</strong>
+            <button type="button" className="secondary" onClick={() => setHistoryPanel(null)}>Đóng</button>
+          </div>
+          {historyPanel.history.length === 0 ? (
+            <div className="meta">Chưa có lần tăng suất nào.</div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Ngày thực hiện</th><th>Số cũ</th><th>Số mới</th><th>Thêm</th><th>Phí tăng suất</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyPanel.history.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.createdAt}</td>
+                    <td>{item.oldQuantity}</td>
+                    <td>{item.newQuantity}</td>
+                    <td>+{item.addedBoxes}</td>
+                    <td>{money(item.fee)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
     </div>
   );
 }
