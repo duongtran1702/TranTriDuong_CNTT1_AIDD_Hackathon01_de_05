@@ -3,7 +3,7 @@
 - **Mã đề:** 05
 - **Họ tên:**
 - **Lớp:**
-- **Link repository GitHub:**
+- **Link repository GitHub:** https://github.com/duongtran1702/TranTriDuong_CNTT1_AIDD_Hackathon01_de_05
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** OpenJDK 21.0.6 (Java 17 toolchain), Node.js v24.21.0
 
