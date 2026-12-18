@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class MealOrderService {
   public static final int MIN_ORDER_QUANTITY = 5;
+  private static final List<OrderStatus> HOLDING_STATUSES =
+      List.of(OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.DELIVERED);
 
   private final MealOrderRepository mealOrderRepository;
   private final MenuItemRepository menuItemRepository;
@@ -50,7 +52,7 @@ public class MealOrderService {
     return menuItemRepository.findAllByOrderByIdAsc();
   }
 
-  public List<MealOrder> listOrders(String statusFilter) {
+  public List<MealOrder> listOrders(String statusFilter, String dateFilter) {
     OrderStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -59,13 +61,35 @@ public class MealOrderService {
         throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid status filter");
       }
     }
+    LocalDate date = null;
+    if (dateFilter != null && !dateFilter.isEmpty()) {
+      date = parseStrictDate(dateFilter, "date");
+    }
 
     List<MealOrder> orders = mealOrderRepository.findAllByOrderByIdAsc();
     if (status != null) {
       final OrderStatus targetStatus = status;
       orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList();
     }
+    if (date != null) {
+      final LocalDate targetDate = date;
+      orders = orders.stream().filter(o -> targetDate.equals(o.getDeliveryDate())).toList();
+    }
     return orders;
+  }
+
+  private MealOrder findOrder(Long orderId) {
+    return mealOrderRepository.findById(orderId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
+  }
+
+  private int remainingBoxes(MenuItem menuItem, LocalDate deliveryDate) {
+    int usedBoxes = mealOrderRepository
+        .findByMenuItemIdAndDeliveryDateAndStatusIn(menuItem.getId(), deliveryDate, HOLDING_STATUSES)
+        .stream()
+        .mapToInt(MealOrder::getQuantity)
+        .sum();
+    return Math.max(0, menuItem.getDailyLimit() - usedBoxes);
   }
 
   public MealOrder createOrder(CreateOrderRequest request) {
@@ -85,6 +109,9 @@ public class MealOrderService {
     if (quantity == null || quantity < MIN_ORDER_QUANTITY) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "quantity must be a whole number >= 5");
     }
+    if (quantity > remainingBoxes(menuItem, deliveryDate)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Not enough boxes left for this menu item on that day");
+    }
 
     MealOrder order = new MealOrder();
     order.setMenuItem(menuItem);
@@ -94,6 +121,18 @@ public class MealOrderService {
     order.setUnitPrice(menuItem.getUnitPrice());
     order.setBaseAmount(quantity * menuItem.getUnitPrice());
     order.setStatus(OrderStatus.PENDING);
+    return mealOrderRepository.save(order);
+  }
+
+  public MealOrder confirmOrder(Long orderId) {
+    MealOrder order = findOrder(orderId);
+    if (order.getStatus() != OrderStatus.PENDING) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only PENDING orders can be confirmed");
+    }
+    if (order.getDeliveryDate().isBefore(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "The delivery date has passed");
+    }
+    order.setStatus(OrderStatus.CONFIRMED);
     return mealOrderRepository.save(order);
   }
 }
