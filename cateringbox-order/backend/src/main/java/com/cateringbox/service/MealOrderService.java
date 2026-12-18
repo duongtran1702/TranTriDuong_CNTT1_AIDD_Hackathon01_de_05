@@ -24,6 +24,8 @@ public class MealOrderService {
   public static final int MAX_MODIFY_COUNT = 2;
   public static final int MAX_ADDED_BOXES = 30;
   public static final int FULL_PRICE_ADDED_BOXES = 10;
+  public static final int MAX_SERVICE_FEE = 150_000;
+  public static final int LATE_FEE_WAIVER_MINUTES = 30;
   private static final List<OrderStatus> HOLDING_STATUSES =
       List.of(OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.DELIVERED);
 
@@ -208,5 +210,74 @@ public class MealOrderService {
 
     List<QuantityChangeLog> history = quantityChangeLogRepository.findByOrderIdOrderByIdAsc(orderId);
     return Map.of("order", saved, "fee", fee, "history", history);
+  }
+
+  /** Service fee = 5% of subtotal rounded UP to 1,000 VND, capped at 150,000; 0 if late >= 30m. */
+  public static int calculateServiceFee(long subtotal, int lateMinutes) {
+    if (lateMinutes >= LATE_FEE_WAIVER_MINUTES) {
+      return 0;
+    }
+    long roundedUp = ((subtotal * 5L + 99_999L) / 100_000L) * 1000L;
+    return (int) Math.min(roundedUp, MAX_SERVICE_FEE);
+  }
+
+  /** VAT = 8% of (subtotal + serviceFee) rounded to nearest 1,000 VND (half up at 500). */
+  public static int calculateVatAmount(long subtotal, int serviceFee) {
+    long taxable = subtotal + serviceFee;
+    return (int) (((taxable * 8L + 50_000L) / 100_000L) * 1000L);
+  }
+
+  public MealOrder deliverOrder(Long orderId, Integer lateMinutesInput) {
+    int lateMinutes = lateMinutesInput != null ? lateMinutesInput : 0;
+    if (lateMinutes < 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "lateMinutes must be an integer >= 0");
+    }
+    MealOrder order = findOrder(orderId);
+    if (order.getStatus() != OrderStatus.CONFIRMED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only CONFIRMED orders can be delivered");
+    }
+    LocalDate today = getToday();
+    if (!today.equals(order.getDeliveryDate())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Orders can only be delivered on their deliveryDate");
+    }
+
+    long subtotal = (long) order.getBaseAmount() + order.getAddedAmount();
+    int serviceFee = calculateServiceFee(subtotal, lateMinutes);
+    int vatAmount = calculateVatAmount(subtotal, serviceFee);
+    int totalAmount = (int) (subtotal + serviceFee + vatAmount);
+
+    order.setLateMinutes(lateMinutes);
+    order.setServiceFee(serviceFee);
+    order.setVatAmount(vatAmount);
+    order.setTotalAmount(totalAmount);
+    order.setStatus(OrderStatus.DELIVERED);
+    order.setDeliveredDate(today);
+    return mealOrderRepository.save(order);
+  }
+
+  public Map<String, Object> getDailyReport(String dateParam) {
+    LocalDate targetDate = parseStrictDate(dateParam, "date");
+    List<MealOrder> delivered = mealOrderRepository.findAllByOrderByIdAsc().stream()
+        .filter(o -> o.getStatus() == OrderStatus.DELIVERED && targetDate.equals(o.getDeliveryDate()))
+        .toList();
+
+    int deliveredOrders = delivered.size();
+    int deliveredBoxes = delivered.stream().mapToInt(MealOrder::getQuantity).sum();
+    int totalDailyLimit = menuItemRepository.findAllByOrderByIdAsc().stream()
+        .mapToInt(MenuItem::getDailyLimit)
+        .sum();
+    int fillRatePercent = totalDailyLimit > 0
+        ? (int) ((deliveredBoxes * 200L + totalDailyLimit) / (2L * totalDailyLimit))
+        : 0;
+    int revenue = delivered.stream().mapToInt(MealOrder::getTotalAmount).sum();
+
+    return Map.of(
+        "date", targetDate.toString(),
+        "deliveredOrders", deliveredOrders,
+        "deliveredBoxes", deliveredBoxes,
+        "totalDailyLimit", totalDailyLimit,
+        "fillRatePercent", fillRatePercent,
+        "revenue", revenue
+    );
   }
 }
